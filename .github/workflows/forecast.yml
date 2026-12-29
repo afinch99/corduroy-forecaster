@@ -1,0 +1,49 @@
+name: Corduroy v5 — Metaculus Spring 2027 FutureEval Bot
+
+on:
+  schedule:
+    # Every 15 minutes offset off :00/:30 to dodge GitHub Actions queue spikes and catch 100%
+    # of 3-hour FutureEval spot_peer windows (unlimited free minutes on a public repo;
+    # if using a private repo with GitHub's 2,000 min/mo cap, switch to "7,37 * * * *").
+    - cron: "3,18,33,48 * * * *"
+  workflow_dispatch:
+    inputs:
+      tournament:
+        description: "Comma-separated Metaculus tournament slugs or IDs"
+        default: "minibench,spring-futureeval-2027"
+      dry_run:
+        description: "Dry run only (true/false)"
+        default: "false"
+
+concurrency:
+  group: corduroy-forecaster
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore state.json cache
+        uses: actions/cache@v4
+        with:
+          path: state.json
+          key: corduroy-state-${{ github.run_id }}
+          restore-keys: corduroy-state-
+      - name: Run Corduroy v5 Frontier Council
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          USE_ULTRA_CREDITS: ${{ vars.USE_ULTRA_CREDITS || '1' }}
+          ENABLE_GOOGLE_SEARCH: ${{ vars.ENABLE_GOOGLE_SEARCH || '1' }}
+          SEAT2_MODEL: ${{ vars.SEAT2_MODEL || '' }}
+        run: |
+          FLAGS=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then FLAGS="--dry-run"; fi
+          TOURNAMENT="${{ github.event.inputs.tournament || 'minibench,spring-futureeval-2027' }}"
+          python3 bot.py --tournament "$TOURNAMENT" --limit 25 $FLAGS

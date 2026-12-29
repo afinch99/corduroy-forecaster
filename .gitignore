@@ -1,0 +1,5 @@
+.env
+__pycache__/
+*.pyc
+forecasted_ids.json
+state.json
