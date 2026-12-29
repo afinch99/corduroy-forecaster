@@ -911,7 +911,13 @@ def forecast_binary_ensemble(question: dict, evidence: dict) -> dict:
 
     summary = "\n".join(f"- **{x['role']} [`{x['model']}`] ({x['probability']*100:.1f}%):** {x['rationale']}" for x in passes) + mod_note
     comment = f"**Corduroy v5 Frontier Council: {final_p*100:.1f}%** *(calibration `{shrink:.2f}x`)*\n\n{summary}"
-    return {"type": "binary", "probability": final_p, "passes": passes, "comment": comment}
+    return {
+        "type": "binary",
+        "probability": final_p,
+        "shrink": shrink,
+        "passes": passes,
+        "comment": comment,
+    }
 
 
 def forecast_multiple_choice_ensemble(question: dict, evidence: dict) -> dict:
@@ -978,7 +984,12 @@ def forecast_multiple_choice_ensemble(question: dict, evidence: dict) -> dict:
     prob_lines = "\n".join(f"- `{k}`: **{v*100:.1f}%**" for k, v in final_probs.items())
     rat_lines = "\n".join(f"- **{r}:** {t}" for r, t in rationales)
     comment = f"**Corduroy v5 Multiple-Choice Council:**\n{prob_lines}\n\n{rat_lines}"
-    return {"type": "multiple_choice", "probabilities": final_probs, "comment": comment}
+    return {
+        "type": "multiple_choice",
+        "probabilities": final_probs,
+        "rationales": rationales,
+        "comment": comment,
+    }
 
 
 def forecast_numeric_ensemble(question: dict, evidence: dict) -> dict:
@@ -1102,12 +1113,21 @@ def forecast_numeric_ensemble(question: dict, evidence: dict) -> dict:
         f"P05=`{widened_pcts[5]:.2f}`, P20=`{widened_pcts[20]:.2f}`, **Median=`{widened_pcts[50]:.2f}`**, "
         f"P80=`{widened_pcts[80]:.2f}`, P95=`{widened_pcts[95]:.2f}`{tail_note}\n\n{rat_lines}"
     )
+    grid_xs = (
+        [float(x) for x in scaling["continuous_range"]]
+        if scaling.get("continuous_range") and len(scaling["continuous_range"]) >= 2
+        else [metaculus_grid_x(i, r_min, r_max, zero_point=float(zero_pt) if zero_pt is not None else None) for i in range(201)]
+    )
     return {
         "type": question.get("type", "numeric"),
         "percentiles": widened_pcts,
         "p_below_min": p_below,
         "p_above_max": p_above,
         "cdf": cdf,
+        "grid_xs": grid_xs,
+        "range_min": r_min,
+        "range_max": r_max,
+        "rationales": rationales,
         "comment": comment,
     }
 

@@ -18,6 +18,7 @@ from forecaster import (
     scrub_metaculus_leaks,
     widen_percentiles,
 )
+from notifier import generate_forecast_pdf
 from research import detect_yahoo_tickers, extract_fred_series_ids, extract_primary_source_urls, market_odds_map
 
 
@@ -160,6 +161,41 @@ class TestCorduroyV3(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+    def test_pdf_dossier_generation_all_question_types(self):
+        ev = {
+            "question_contract": {"target_metric": "Sample Metric", "units_and_denominator": "units/day", "resolution_deadline": "2027-01-25", "resolution_traps": ["Check open upper bound"]},
+            "quant_series": [{"source": "FRED", "series_id": "CPIAUCSL", "latest_date": "2026-11-01", "latest_value": 337.2, "yoy_pct_change": 3.7, "recent_change_std": 0.84}],
+            "external_markets": [{"platform": "Polymarket", "question": "Test market?", "yes_probability": 0.64, "volume_24h_usd": 50000}],
+            "google_search_brief": "- Fact 1\n- Fact 2",
+            "gap_fill_brief": "Gaps targeted: Q1\n- Verified answer.",
+        }
+        # 1. Binary PDF
+        pdf_bin = generate_forecast_pdf(
+            {"question_id": 1, "post_id": 1, "title": "Binary Test?", "type": "binary", "tournament": "minibench"},
+            ev,
+            {"type": "binary", "probability": 0.68, "shrink": 0.93, "passes": [{"role": "Analyst", "model": "gemini-4-neon:MAX", "probability": 0.72, "rationale": "Strong evidence."}], "comment": "Test"},
+        )
+        self.assertTrue(pdf_bin.startswith(b"%PDF") and len(pdf_bin) > 5000)
+
+        # 2. Multiple-choice PDF
+        pdf_mc = generate_forecast_pdf(
+            {"question_id": 2, "post_id": 2, "title": "MC Test?", "type": "multiple_choice", "tournament": "minibench"},
+            ev,
+            {"type": "multiple_choice", "probabilities": {"A": 0.6, "B": 0.3, "C": 0.1}, "rationales": [("Analyst", "A leads.")], "comment": "Test"},
+        )
+        self.assertTrue(pdf_mc.startswith(b"%PDF") and len(pdf_mc) > 5000)
+
+        # 3. Discrete PCHIP PDF
+        grid = [0.95 + i * 0.1 for i in range(92)]
+        pcts = {5: 2.1, 10: 3.1, 20: 5.2, 35: 6.8, 50: 8.5, 65: 10.1, 80: 12.3, 90: 15.0, 95: 17.8}
+        cdf = build_monotonic_cdf(pcts, 0.95, 10.05, open_lower=True, open_upper=True, continuous_range=grid, p_below_min=0.02, p_above_max=0.34)
+        pdf_num = generate_forecast_pdf(
+            {"question_id": 3, "post_id": 3, "title": "Discrete Test?", "type": "discrete", "tournament": "spring-futureeval-2027"},
+            ev,
+            {"type": "discrete", "percentiles": pcts, "p_below_min": 0.02, "p_above_max": 0.34, "cdf": cdf, "grid_xs": grid, "rationales": [("Analyst", "Anchored on 245.")], "comment": "Test"},
+        )
+        self.assertTrue(pdf_num.startswith(b"%PDF") and len(pdf_num) > 5000)
 
     def test_deterministic_external_market_move_detector(self):
         prev_markets = [{"platform": "Polymarket", "question": "Fed cuts in March 2027?", "yes_probability": 0.30}]

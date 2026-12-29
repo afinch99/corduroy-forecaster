@@ -23,6 +23,7 @@ from forecaster import (
     run_research_gap_fill,
 )
 from metaculus_client import MetaculusClient
+from notifier import send_forecast_email
 from research import gather_evidence_dossier, market_odds_map
 
 STATE_FILE = Path(__file__).parent / "state.json"
@@ -238,6 +239,10 @@ def main() -> None:
             }
             save_state(state)
             print(f"  -> Submitted ({stage}) forecast + reasoning comment to Metaculus!")
+            try:
+                send_forecast_email(q, evidence, res, stage=stage)
+            except Exception as e:
+                print(f"  -> [warn] Email notification failed (forecast still submitted): {e}")
         else:
             print("  -> [DRY RUN] Validated payload; not submitted.")
 

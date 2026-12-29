@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
+      - name: Install PDF & chart dependencies
+        run: pip install --quiet -r requirements.txt
       - name: Restore state.json cache
         uses: actions/cache@v4
         with:
@@ -39,6 +42,10 @@ jobs:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
           USE_ULTRA_CREDITS: ${{ vars.USE_ULTRA_CREDITS || '1' }}
           ENABLE_GOOGLE_SEARCH: ${{ vars.ENABLE_GOOGLE_SEARCH || '1' }}
           SEAT2_MODEL: ${{ vars.SEAT2_MODEL || '' }}
