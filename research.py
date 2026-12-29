@@ -20,6 +20,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 
 
 STOP = {
@@ -150,10 +151,52 @@ def extract_fred_series_ids(question: dict, contract: dict | None = None) -> lis
     return ids[:2]
 
 
-def fetch_fred_series_stats(series_id: str) -> dict | None:
+def _horizon_days(question: dict, default_days: float = 30.0) -> float:
+    iso = question.get("scheduled_resolve_time") or question.get("scheduled_close_time")
+    if not iso:
+        return default_days
+    try:
+        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        days = (dt - datetime.now(timezone.utc)).total_seconds() / 86400.0
+        return max(1.0, min(3650.0, days))
+    except Exception:
+        return default_days
+
+
+def compute_lognormal_band(price: float, annual_vol_pct: float, horizon_days: float) -> dict:
+    """Exact log-normal price quantile band over `horizon_days` using realized annualized volatility."""
+    sigma = max(0.01, float(annual_vol_pct) / 100.0)
+    t = max(1.0, float(horizon_days)) / 365.0
+    sd = sigma * math.sqrt(t)
+    return {
+        "horizon_days": round(float(horizon_days), 1),
+        "p10": round(price * math.exp(-1.2816 * sd), 4),
+        "p25": round(price * math.exp(-0.6745 * sd), 4),
+        "p50": round(price, 4),
+        "p75": round(price * math.exp(0.6745 * sd), 4),
+        "p90": round(price * math.exp(1.2816 * sd), 4),
+    }
+
+
+def compute_normal_drift_band(latest_val: float, change_mean: float, change_std: float, periods_ahead: int) -> dict:
+    """Exact Normal random-walk-with-drift quantile band `k` periods ahead for macro time series."""
+    k = max(1, int(periods_ahead))
+    proj_mean = latest_val + k * change_mean
+    proj_sd = math.sqrt(k) * max(1e-6, change_std)
+    return {
+        "periods_ahead": k,
+        "p10": round(proj_mean - 1.2816 * proj_sd, 4),
+        "p25": round(proj_mean - 0.6745 * proj_sd, 4),
+        "p50": round(proj_mean, 4),
+        "p75": round(proj_mean + 0.6745 * proj_sd, 4),
+        "p90": round(proj_mean + 1.2816 * proj_sd, 4),
+    }
+
+
+def fetch_fred_series_stats(series_id: str, horizon_days: float = 30.0) -> dict | None:
     """
     Download official St. Louis Fed FRED CSV time series (free, no API key) and compute exact
-    quantitative trend, YoY%, and historical period volatility for Neon.
+    quantitative trend, YoY%, historical volatility, and k-period Normal projection band for Neon.
     """
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={urllib.parse.quote(series_id)}&cosd=2022-01-01"
     req = urllib.request.Request(url, headers={"User-Agent": "curl/8.7.1", "Accept": "text/csv,*/*"})
@@ -177,11 +220,24 @@ def fetch_fred_series_stats(series_id: str) -> dict | None:
         diffs = [rows[i][1] - rows[i - 1][1] for i in range(max(1, len(rows) - 24), len(rows))]
         yoy_pct = None
         if len(rows) >= 13:
-            # Find observation roughly 1 year prior (same month or ~12 observations back)
             target_yr = f"{int(latest_date[:4]) - 1}{latest_date[4:7]}" if len(latest_date) >= 7 else ""
             prior_match = next((v for d, v in reversed(rows[:-1]) if target_yr and d.startswith(target_yr)), None)
             if prior_match and prior_match != 0:
                 yoy_pct = round(((latest_val - prior_match) / abs(prior_match)) * 100.0, 3)
+
+        mean_diff = statistics.mean(diffs) if diffs else 0.0
+        std_diff = statistics.stdev(diffs) if len(diffs) >= 2 else None
+        proj_band = None
+        if std_diff is not None:
+            try:
+                d1 = datetime.fromisoformat(latest_date)
+                d0 = datetime.fromisoformat(prev_date)
+                step_days = max(1.0, float((d1 - d0).days))
+            except Exception:
+                step_days = 30.0
+            k_periods = max(1, min(60, round(horizon_days / step_days)))
+            proj_band = compute_normal_drift_band(latest_val, mean_diff, std_diff, k_periods)
+
         return {
             "source": "FRED",
             "series_id": series_id,
@@ -192,8 +248,9 @@ def fetch_fred_series_stats(series_id: str) -> dict | None:
             "latest_change": round(latest_val - prev_val, 4),
             "latest_pct_change": round(((latest_val - prev_val) / abs(prev_val)) * 100.0, 3) if prev_val else None,
             "yoy_pct_change": yoy_pct,
-            "recent_change_mean": round(statistics.mean(diffs), 4) if diffs else None,
-            "recent_change_std": round(statistics.stdev(diffs), 4) if len(diffs) >= 2 else None,
+            "recent_change_mean": round(mean_diff, 4) if diffs else None,
+            "recent_change_std": round(std_diff, 4) if std_diff is not None else None,
+            "projected_normal_band": proj_band,
             "last_6_points": [{"date": d, "value": round(v, 4)} for d, v in rows[-6:]],
         }
     except Exception:
@@ -213,10 +270,10 @@ def detect_yahoo_tickers(question: dict, contract: dict | None = None) -> list[s
     return tickers[:2]
 
 
-def fetch_yahoo_ticker_stats(ticker: str) -> dict | None:
+def fetch_yahoo_ticker_stats(ticker: str, horizon_days: float = 30.0) -> dict | None:
     """
     Fetch live 1-year daily price history from Yahoo Finance (free, no API key) and compute
-    exact live price, 5d/30d/90d returns, 52w range, and 60-day realized annualized volatility.
+    exact live price, 5d/30d/90d returns, 52w range, 60-day realized vol, and exact log-normal horizon bands.
     """
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(ticker)}?range=1y&interval=1d"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -247,6 +304,7 @@ def fetch_yahoo_ticker_stats(ticker: str) -> dict | None:
             "high_52w": round(max(closes), 4),
             "low_52w": round(min(closes), 4),
             "realized_annual_vol_pct": ann_vol,
+            "stochastic_band_over_horizon": compute_lognormal_band(cur, ann_vol, horizon_days) if ann_vol else None,
         }
     except Exception:
         return None
@@ -463,14 +521,15 @@ def gather_evidence_dossier(
                 if fetched:
                     primary_sources.append(fetched)
 
-    # 2. Fetch structured official quantitative series (FRED CSV + Yahoo Finance live volatility)
+    # 2. Fetch structured official quantitative series (FRED CSV + Yahoo Finance live volatility + stochastic bands)
     quant_series: list[dict] = []
     fred_ids = extract_fred_series_ids(question, contract=contract)
     tickers = detect_yahoo_tickers(question, contract=contract)
+    h_days = _horizon_days(question)
     if fred_ids or tickers:
         with ThreadPoolExecutor(max_workers=max(1, len(fred_ids) + len(tickers))) as pool:
-            futs = [pool.submit(fetch_fred_series_stats, sid) for sid in fred_ids]
-            futs += [pool.submit(fetch_yahoo_ticker_stats, tk) for tk in tickers]
+            futs = [pool.submit(fetch_fred_series_stats, sid, h_days) for sid in fred_ids]
+            futs += [pool.submit(fetch_yahoo_ticker_stats, tk, h_days) for tk in tickers]
             for f in futs:
                 res = f.result()
                 if res:

@@ -200,7 +200,7 @@ def main() -> None:
         print(
             f"  Primary sources: {len(evidence['primary_sources'])} | "
             f"Quant series: {len(evidence.get('quant_series') or [])} | "
-            f"2-Angle Search: {len(evidence.get('google_search_brief', ''))} chars | "
+            f"3-Angle Search: {len(evidence.get('google_search_brief', ''))} chars | "
             f"Gap-Fill: {len(evidence.get('gap_fill_brief', ''))} chars | "
             f"News: {len(evidence['news_headlines'])} | "
             f"External markets: {len(evidence['external_markets'])}"

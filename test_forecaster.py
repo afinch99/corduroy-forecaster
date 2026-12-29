@@ -19,7 +19,14 @@ from forecaster import (
     widen_percentiles,
 )
 from notifier import generate_forecast_pdf
-from research import detect_yahoo_tickers, extract_fred_series_ids, extract_primary_source_urls, market_odds_map
+from research import (
+    compute_lognormal_band,
+    compute_normal_drift_band,
+    detect_yahoo_tickers,
+    extract_fred_series_ids,
+    extract_primary_source_urls,
+    market_odds_map,
+)
 
 
 class TestCorduroyV3(unittest.TestCase):
@@ -196,6 +203,17 @@ class TestCorduroyV3(unittest.TestCase):
             {"type": "discrete", "percentiles": pcts, "p_below_min": 0.02, "p_above_max": 0.34, "cdf": cdf, "grid_xs": grid, "rationales": [("Analyst", "Anchored on 245.")], "comment": "Test"},
         )
         self.assertTrue(pdf_num.startswith(b"%PDF") and len(pdf_num) > 5000)
+
+    def test_stochastic_quantile_bands(self):
+        ln = compute_lognormal_band(100.0, 20.0, 365.0)
+        self.assertLess(ln["p10"], ln["p25"])
+        self.assertAlmostEqual(ln["p50"], 100.0)
+        self.assertLess(ln["p75"], ln["p90"])
+        self.assertAlmostEqual(ln["p90"], 100.0 * math.exp(1.2816 * 0.20), places=2)
+
+        nb = compute_normal_drift_band(300.0, 1.0, 2.0, 4)
+        self.assertAlmostEqual(nb["p50"], 304.0)
+        self.assertAlmostEqual(nb["p90"], 304.0 + 1.2816 * 4.0, places=2)
 
     def test_deterministic_external_market_move_detector(self):
         prev_markets = [{"platform": "Polymarket", "question": "Fed cuts in March 2027?", "yes_probability": 0.30}]

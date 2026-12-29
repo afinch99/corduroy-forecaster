@@ -608,9 +608,12 @@ def scrub_metaculus_leaks(text: str) -> str:
 
 def fetch_grounded_web_brief(question: dict, contract: dict | None = None) -> str:
     """
-    2-Angle Parallel Google Search Grounding powered by gemini-3.8-flash:LOW (~15-20s total):
+    3-Angle Parallel Google Search Grounding powered by gemini-3.8-flash:LOW (~15-20s total):
       - Angle A: Breaking news, live status, official tracker figures & upcoming schedules.
       - Angle B: Historical base rates, prior cycles & official reference-class benchmarks.
+      - Angle C: Early signals, specialist consensus & social rumors (sportsbooks/Pinnacle, CME FedWatch,
+                 Cleveland Fed Inflation Nowcast, Atlanta Fed GDPNow, GitHub/HN/Reddit/X insider threads,
+                 OSINT/NHC/JMA trackers) — strictly tagged [VERIFIED CONSENSUS / DATA] vs [UNVERIFIED SOCIAL RUMOR].
     Guided by the Stage 0 Question Contract and scrubbed of any Metaculus crowd leaks.
     """
     if os.environ.get("ENABLE_GOOGLE_SEARCH", "").lower() not in ("1", "true", "yes"):
@@ -649,22 +652,34 @@ def fetch_grounded_web_brief(question: dict, contract: dict | None = None) -> st
             "CRITICAL RULE: NEVER search for or report any Metaculus community prediction, crowd median, "
             "or Metaculus comment probabilities. Output 4-6 concise bullet points with historical numbers.",
         ),
+        (
+            "Early Signals, Specialist Consensus & Social Rumors",
+            "You are an alternative-data & early-signal analyst for a forecasting tournament. "
+            "Use Google Search to check domain-specific consensus and early signals NOT in mainstream headlines:\n"
+            "- Sports: live sportsbook/bookmaker odds (Pinnacle, Bet365, Oddschecker, DraftKings) & beat-reporter injury/lineup news on X/Reddit.\n"
+            "- Macro/Finance: CME FedWatch, Cleveland Fed Inflation Nowcast, Atlanta Fed GDPNow, Wall Street economist consensus.\n"
+            "- AI/Tech: GitHub commits/changelogs, HuggingFace/LMSYS/OpenRouter leaderboards, Hacker News, r/LocalLLaMA, researcher posts on X.\n"
+            "- Geopolitics/Science/Weather: OSINT trackers (ISW, Liveuamap, UKMTO, NHC/JTWC, JMA) and specialist Reddit/X threads.\n"
+            "STRICT TAGGING RULE: Prefix EVERY bullet with either [VERIFIED CONSENSUS / DATA] or [UNVERIFIED SOCIAL RUMOR]. "
+            "CRITICAL RULE: NEVER search for or report any Metaculus community prediction, crowd median, "
+            "or Metaculus comment probabilities. Output 4-6 concise bullets (or 'No credible specialist signals found.').",
+        ),
     ]
 
     def _run_angle(item: tuple[str, str]) -> tuple[str, str]:
         label, sys_p = item
         try:
             raw, _ = call_llm(sys_p, base_user, preferred_model="gemini-3.8-flash", allow_search=True, thinking_level="LOW")
-            return label, scrub_metaculus_leaks(raw)[:1700]
+            return label, scrub_metaculus_leaks(raw)[:1600]
         except Exception:
             return label, ""
 
     sections = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         for label, txt in pool.map(_run_angle, angles):
             if txt:
                 sections.append(f"### {label}\n{txt}")
-    return "\n\n".join(sections)[:3400]
+    return "\n\n".join(sections)[:4600]
 
 
 def run_research_gap_fill(question: dict, evidence: dict, contract: dict | None = None) -> str:
@@ -787,7 +802,7 @@ def _build_context(question: dict, evidence: dict) -> str:
     quant_series = evidence.get("quant_series") or []
     quant_section = f"Official Quantitative Time-Series Data (FRED / Yahoo Finance — compute trends & volatility directly from these exact numbers):\n{json.dumps(quant_series, indent=2)}\n" if quant_series else ""
     web_brief = evidence.get("google_search_brief") or ""
-    web_section = f"Live 2-Angle Google Search Grounding Brief:\n{web_brief}\n" if web_brief else ""
+    web_section = f"Live 3-Angle Google Search Grounding Brief (Status + Base Rates + Early Signals/Rumors):\n{web_brief}\n" if web_brief else ""
     gap_brief = evidence.get("gap_fill_brief") or ""
     gap_section = f"Targeted Gap-Fill Follow-Up Research:\n{gap_brief}\n" if gap_brief else ""
     return (
@@ -814,7 +829,7 @@ def _build_context(question: dict, evidence: dict) -> str:
 ROLES = [
     (
         "Evidence & Primary-Source Analyst",
-        "focus on INSIDE VIEW live primary resolution-source data, FRED/Yahoo time-series math, Google Search Grounding facts, exact fine print, and verified external market odds (if a high-liquidity Polymarket/Kalshi exact match exists, anchor carefully and justify any >5pp deviation).",
+        "focus on INSIDE VIEW live primary resolution-source data, FRED/Yahoo stochastic bands, Google Search Grounding facts, exact fine print, and verified external market/sportsbook/nowcast consensus (de-vig sharp bookmaker odds or anchor on high-liquidity exact-match markets/nowcasts; treat [UNVERIFIED SOCIAL RUMOR] cautiously as a modest 5-10pp shift unless corroborated).",
         False,
     ),
     (
@@ -824,7 +839,7 @@ ROLES = [
     ),
     (
         "Adversarial Red-Teamer",
-        "challenge status-quo bias, spot resolution edge cases/traps in the Question Contract, and protect against overconfident tail blowups.",
+        "challenge status-quo bias, discount sensational [UNVERIFIED SOCIAL RUMOR] hype, spot resolution edge cases/traps in the Question Contract, and protect against overconfident tail blowups.",
         False,
     ),
 ]
